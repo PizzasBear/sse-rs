@@ -837,16 +837,12 @@ data:ignored
 /// `Last-Event-ID` sent on reconnect.
 #[test]
 fn test_valueless_fields() {
-    fn messages(bytes: &str) -> Vec<(String, String, Option<String>)> {
+    fn messages(bytes: &str) -> Vec<(String, String, Option<Arc<str>>)> {
         let mut decoder = SseDecoder::new();
         let mut buf = bytes.as_bytes();
         let mut out = vec![];
         while let Some(SseEvent::Message(msg)) = decoder.next(&mut buf).transpose().unwrap() {
-            out.push((
-                msg.event.into_owned(),
-                msg.data,
-                msg.last_event_id.map(|id| id.to_string()),
-            ));
+            out.push((msg.event.into_owned(), msg.data, msg.last_event_id));
         }
         out
     }

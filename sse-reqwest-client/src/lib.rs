@@ -56,7 +56,23 @@ pub enum Error {
     /// inspected.
     #[error("response HTTP Content-Type missing")]
     MissingContentType(Box<Response>),
-    /// The client exhausted all retry attempts without successfully reconnecting.
+    /// The client exhausted [`max_retries`] consecutive failed connection attempts.
+    ///
+    /// Carries the number of attempts made and the cause of the last failure.
+    ///
+    /// An attempt counts as failed unless its connection stayed open for at least
+    /// [`successful_connection_ms`], so this can also end a stream whose
+    /// connections *were* working. If your deployment caps connection lifetime
+    /// below that threshold (a platform request timeout, or a proxy idle timeout on
+    /// a stream without frequent keepalives), every cut counts as a failure. The
+    /// stream then ends with this error, usually with [`SseErrorEvent::Eof`] as
+    /// the cause, after the full give-up window (about 50 minutes for connections
+    /// cut at 55s with the defaults). Set the threshold below that cap with
+    /// [`SseRetryConfig::with_successful_connection_ms`], or have the server send
+    /// keepalive comments more often than the proxy's idle timeout.
+    ///
+    /// [`max_retries`]: SseRetryConfig::max_retries
+    /// [`successful_connection_ms`]: SseRetryConfig::successful_connection_ms
     #[error("couldn't reconnect to SSE server in {0} attempts: {1}")]
     Timeout(u32, SseErrorEvent),
     /// The server sent an event payload that exceeded the configured buffer limit.
@@ -297,7 +313,6 @@ pub struct EventSourceBuilder {
     last_event_id: Option<Arc<str>>,
     retry_transient_errors: bool,
     fail_on_oversized_event: bool,
-    successful_connection_threshold: Duration,
 }
 
 impl EventSourceBuilder {
@@ -312,7 +327,6 @@ impl EventSourceBuilder {
             last_event_id: None,
             retry_transient_errors: false,
             fail_on_oversized_event: false,
-            successful_connection_threshold: Duration::from_secs(5),
         }
     }
 
@@ -434,15 +448,6 @@ impl EventSourceBuilder {
         self
     }
 
-    /// Sets the minimum duration a connection must remain open to be considered "successful"
-    /// and reset the exponential backoff counter. Defaults to 5 seconds.
-    #[inline]
-    #[must_use]
-    pub fn successful_connection_threshold(mut self, threshold: Duration) -> Self {
-        self.successful_connection_threshold = threshold;
-        self
-    }
-
     /// Consumes the builder and returns the configured [`EventSource`].
     #[must_use]
     pub fn build(self) -> EventSource {
@@ -462,7 +467,6 @@ impl EventSourceBuilder {
             retry_config: self.retry_config,
             retry_transient_errors: self.retry_transient_errors,
             fail_on_oversized_event: self.fail_on_oversized_event,
-            successful_connection_threshold: self.successful_connection_threshold,
             stream: SseStream::with_decoder(decoder),
             state: State::Disconnected,
         }
@@ -482,7 +486,6 @@ pub struct EventSource {
     retry_config: SseRetryConfig,
     retry_transient_errors: bool,
     fail_on_oversized_event: bool,
-    successful_connection_threshold: Duration,
     stream: SseStream<ByteStream>,
     state: State,
 }
@@ -622,10 +625,10 @@ impl EventSource {
     }
 
     fn go_to_sleep(&mut self, cause: SseErrorEvent) -> Result<SseEvent> {
-        if let Some(connected_since) = self.connected_since.take() {
-            if self.successful_connection_threshold <= connected_since.elapsed() {
-                self.connection_attempt = 0;
-            }
+        if let Some(connected_since) = self.connected_since.take()
+            && self.retry_config.successful_connection_threshold() <= connected_since.elapsed()
+        {
+            self.connection_attempt = 0;
         }
 
         let wait_dur = (self.retry_config)

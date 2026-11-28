@@ -36,7 +36,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-sse-reqwest-client = "0.4"
+sse-reqwest-client = "0.5"
 reqwest = { version = "0.13", features = ["stream"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
 futures-util = "0.3"

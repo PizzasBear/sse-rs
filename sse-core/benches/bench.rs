@@ -6,20 +6,14 @@ use eventsource_stream::Eventsource;
 use thiserror::Error;
 use tokio_stream::StreamExt;
 
-use sse_core::{SseDecoder, SseStream};
-
-#[cfg(not(any(feature = "stream", feature = "std")))]
-compile_error!("These benchmarks require both 'std' and 'stream' features to be enabled.");
+use sse_core::{SseDecoder, SseEvent, SseStream};
 
 const LARGE_PAYLOAD_SIZE: usize = 40_000;
 const MEDIUM_PAYLOAD_SIZE: usize = 4096;
 const TCP_CHUNK_SIZE: usize = 1460;
 const TINY_CHUNK_SIZE: usize = 10;
 
-fn split_chunks(
-    bytes: &Bytes,
-    chunk_size: usize,
-) -> impl Iterator<Item = Bytes> + ExactSizeIterator + '_ {
+fn split_chunks(bytes: &Bytes, chunk_size: usize) -> impl ExactSizeIterator<Item = Bytes> + '_ {
     (0..bytes.len())
         .step_by(chunk_size)
         .map(move |i| bytes.slice(i..bytes.len().min(i + chunk_size)))
@@ -73,6 +67,33 @@ fn bench_async_cmp(c: &mut Criterion, group_name: &str, payload: Bytes, num_chun
     let runtime = tokio::runtime::Builder::new_current_thread()
         .build()
         .unwrap();
+
+    // Every loop below stops at the first `Err`, so a parser that errors early
+    // would look faster than it is. Make sure all three deliver the same messages
+    // before timing them. `sse-core` reports `retry:` as its own item where the
+    // others fold it into the event, so only its `Message`s are counted.
+    let (core, es, ss) = runtime.block_on(async {
+        let mut core = SseStream::new(tokio_stream::iter(chunks.iter().cloned()));
+        let mut es = tokio_stream::iter(chunks.iter().cloned()).eventsource();
+        let mut ss =
+            sse_stream::SseStream::from_bytes_stream(tokio_stream::iter(chunks.iter().cloned()));
+        let (mut a, mut b, mut c) = (0usize, 0usize, 0usize);
+        while let Some(Ok(event)) = core.next().await {
+            a += matches!(event, SseEvent::Message(_)) as usize;
+        }
+        while let Some(Ok(_)) = es.next().await {
+            b += 1;
+        }
+        while let Some(Ok(_)) = ss.next().await {
+            c += 1;
+        }
+        (a, b, c)
+    });
+    assert!(
+        core == es && core == ss,
+        "{group_name}: parsers disagree on message count \
+         (sse-core={core}, eventsource-stream={es}, sse-stream={ss})"
+    );
 
     group.bench_function("sse_core_stream", |b| {
         b.to_async(runtime.handle()).iter(|| async {

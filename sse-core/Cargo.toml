@@ -1,6 +1,6 @@
 [package]
 name = "sse-core"
-version = "0.2.3"
+version = "0.3.0"
 edition = "2021"
 rust-version = "1.79.0"
 description = "A high-performance, zero-I/O, no_std compatible state-machine parser for Server-Sent Events (SSE)."
@@ -17,6 +17,7 @@ all-features = true
 [[bench]]
 harness = false
 name = "bench"
+required-features = ["std", "stream"]
 
 [dependencies]
 bytes = { version = "1.11", default-features = false }
@@ -34,7 +35,8 @@ thiserror = { version = "2.0", default-features = false }
 [dev-dependencies]
 criterion = { version = "0.8.2", features = ["async_tokio"] }
 eventsource-stream = "0.2.3"
-sse-stream = "0.2.3"
+serde_json = "1.0"
+sse-stream = "0.3.0"
 tokio = { version = "1.52.1", features = ["macros", "rt"] }
 tokio-stream = "0.1.18"
 tokio-test = "0.4.5"

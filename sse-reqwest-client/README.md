@@ -37,7 +37,7 @@ Add this to your `Cargo.toml`:
 
 ```toml
 [dependencies]
-sse-reqwest-client = "0.4"
+sse-reqwest-client = "0.5"
 ```
 
 ### Quick Start
@@ -97,8 +97,21 @@ let mut stream = client
     .retry_transient_errors(true) // Automatically retry on 502/503/504
     .initial_reconnection_time(Duration::from_secs(5))
     .max_payload_size(NonZeroUsize::new(1024 * 1024).unwrap()) // 1MB limit
+    .retry_config(
+        SseRetryConfig::new()
+            .with_max_retries(10)
+            .with_max_backoff_ms(30_000),
+    )
     .build();
 ```
+
+`SseRetryConfig` is `#[non_exhaustive]`, so start from `new()` (or `disabled()`)
+and chain the `with_*` methods, or assign to its public fields directly. Its
+`successful_connection_ms` decides how long a connection must survive before the
+attempt counter resets; it is used as given, so keep it at or above
+`max_backoff_ms`. A threshold shorter than the longest backoff lets a connection
+that dies right after each retry reset the counter forever, quietly making
+`max_retries` unreachable.
 
 ### Oversized Events
 
@@ -127,8 +140,8 @@ by hand in a stream combinator: doing it by hand produces an `Err` while the
 `EventSource` is still open, whereas the flag closes it first.
 
 Note that reconnecting after this replays the oversized event — the decoder
-rolls its `id:` back to the last *delivered* event, so a replaying server rewinds
-to before it. Recover by rebuilding with a larger limit and the saved
+rolls its `id:` back to the last _delivered_ event, so a replaying server
+rewinds to before it. Recover by rebuilding with a larger limit and the saved
 `last_event_id()`, not by calling `force_reconnect()`.
 
 ## Important Note on Timeouts
